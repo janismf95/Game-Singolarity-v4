@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Quantum Nebula</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; touch-action: none; font-family: 'Segoe UI', sans-serif; user-select: none; -webkit-user-select: none; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+        #hud { position: absolute; top: 20px; left: 0; width: 100%; display: flex; justify-content: space-around; pointer-events: none; z-index: 100; }
+        .stat { text-align: center; text-shadow: 0 0 10px rgba(0,242,255,0.8); }
+        .val { font-size: 24px; font-weight: bold; color: #fff; font-family: monospace; }
+        .label { font-size: 10px; color: #00f2ff; text-transform: uppercase; }
+        #game-over { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; display: none; z-index: 200; background: rgba(0,0,0,0.95); padding: 40px; border: 2px solid #ff0055; box-shadow: 0 0 50px rgba(255, 0, 85, 0.5); color: #fff; border-radius: 10px; min-width: 280px; }
+        #start-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 300; display: flex; flex-direction: column; justify-content: center; align-items: center; color: white; }
+        button { background: transparent; border: 1px solid #fff; color: #fff; padding: 12px 25px; cursor: pointer; margin-top: 25px; text-transform: uppercase; font-weight: bold; font-size: 16px; }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <div class="stat"><div class="label">Punteggio</div><div id="score" class="val">0</div></div>
+        <div class="stat"><div class="label">Stabilit&agrave; Nucleo</div><div id="hp" class="val" style="color: #ff0055;">100%</div></div>
+    </div>
+
+    <div id="start-overlay">
+        <h1 style="color: #00f2ff; text-shadow: 0 0 20px #00f2ff;">QUANTUM NEBULA</h1>
+        <p>Inclina il dispositivo per pilotare</p>
+        <button onclick="startGame()">Inizia Missione</button>
+    </div>
+
+    <div id="game-over">
+        <h1>SINGOLARIT&Agrave; COLLASSATA</h1>
+        <p id="final-score" style="font-size: 22px; margin: 20px 0; font-family: monospace;"></p>
+        <button onclick="location.reload()">Riavvia Sistema</button>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const hpEl = document.getElementById('hp');
+    const goEl = document.getElementById('game-over');
+    const startOverlay = document.getElementById('start-overlay');
+
+    let nebulaParticles = [], entities = [], stars = []; 
+    let score = 0, health = 100, gameActive = false; 
+    let dpr = window.devicePixelRatio || 1;
+    let lastTime = performance.now();
+
+    // --- AUDIO ENGINE ---
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    let audioCtx;
+    let musicStarted = false;
+
+    function initAudio() {
+        if (!audioCtx) audioCtx = new AudioContext();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    // Melodia di sottofondo procedurale
+    function startMusic() {
+        if (musicStarted) return;
+        musicStarted = true;
+        
+        const scale = [261.63, 311.13, 349.23, 392.00, 466.16]; // Scala Minore (Do, Mib, Fa, Sol, Sib)
+        let step = 0;
+
+        function playStep() {
+            if (!gameActive) return;
+
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+
+            // Bassline alternata
+            osc.type = step % 4 === 0 ? 'sawtooth' : 'triangle';
+            osc.frequency.setValueAtTime(scale[step % scale.length] / 2, now);
+            
+            gain.gain.setValueAtTime(0.05, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.start();
+            osc.stop(now + 0.5);
+
+            // Arpeggio acuto casuale
+            if (Math.random() > 0.5) {
+                const osc2 = audioCtx.createOscillator();
+                const gain2 = audioCtx.createGain();
+                osc2.type = 'sine';
+                osc2.frequency.setValueAtTime(scale[Math.floor(Math.random()*scale.length)] * 2, now);
+                gain2.gain.setValueAtTime(0.03, now);
+                gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+                osc2.connect(gain2);
+                gain2.connect(audioCtx.destination);
+                osc2.start();
+                osc2.stop(now + 0.8);
+            }
+
+            step++;
+            setTimeout(playStep, 250); // Ritmo costante
+        }
+        playStep();
+    }
+
+    function playTone(type) {
+        initAudio();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        const now = audioCtx.currentTime;
+        if (type === 'hit') {
+            osc.type = 'sawtooth'; osc.frequency.setValueAtTime(150, now);
+            osc.frequency.exponentialRampToValueAtTime(40, now + 0.3);
+            gain.gain.setValueAtTime(0.2, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+            osc.start(); osc.stop(now + 0.3);
+        } else {
+            osc.type = 'sine'; osc.frequency.setValueAtTime(800, now);
+            osc.frequency.linearRampToValueAtTime(1200, now + 0.1);
+            gain.gain.setValueAtTime(0.1, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+            osc.start(); osc.stop(now + 0.5);
+        }
+    }
+
+    // --- CLASSI DI GIOCO ---
+    class Star {
+        constructor() {
+            this.x = Math.random() * window.innerWidth;
+            this.y = Math.random() * window.innerHeight;
+            this.size = Math.random() * 1.0 + 0.2;
+            this.baseAlpha = Math.random() * 0.4 + 0.1;
+            this.twinkle = Math.random() * 0.003 + 0.001;
+            this.phase = Math.random() * Math.PI * 2;
+            this.driftY = (Math.random() * 0.04 + 0.01);
+        }
+        update(time, dt) {
+            this.y += this.driftY * (dt / 16);
+            if (this.y > window.innerHeight) { this.y = 0; this.x = Math.random() * window.innerWidth; }
+            this.alpha = this.baseAlpha + (Math.sin(time * this.twinkle + this.phase) * 0.2);
+        }
+        draw() {
+            ctx.fillStyle = `rgba(255, 255, 255, ${Math.max(0, this.alpha)})`;
+            ctx.beginPath(); ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2); ctx.fill();
+        }
+    }
+
+    class NebulaParticle {
+        constructor() {
+            const r = Math.random();
+            this.color = r > 0.6 ? "0, 242, 255" : (r > 0.3 ? "180, 0, 255" : "255, 255, 255");
+            this.layer = r > 0.6 ? 'sec' : (r > 0.3 ? 'min' : 'hour');
+            this.angle = Math.random() * Math.PI * 2;
+            this.distOff = (Math.random() - 0.5) * 60;
+            this.x = Math.random() * window.innerWidth;
+            this.y = Math.random() * window.innerHeight;
+            this.vx = 0; this.vy = 0;
+            this.size = Math.random() * 1.2 + 0.4;
+        }
+        update(targets, breath, dt) {
+            const t = targets[this.layer];
+            const radius = (t.r + this.distOff) * breath;
+            const tx = window.innerWidth / 2 + Math.cos(this.angle) * radius;
+            const ty = window.innerHeight / 2 + Math.sin(this.angle) * radius * 0.6;
+            this.vx += (tx - this.x) * 0.0006 * dt;
+            this.vy += (ty - this.y) * 0.0006 * dt;
+            this.x += this.vx * 0.1; this.y += this.vy * 0.1;
+            this.vx *= 0.94; this.vy *= 0.94;
+            this.angle += 0.001 * dt;
+        }
+        draw() {
+            ctx.fillStyle = `rgba(${this.color}, 0.25)`;
+            ctx.beginPath(); ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2); ctx.fill();
+        }
+    }
+
+    class Entity {
+        constructor(type) {
+            this.type = type;
+            this.x = Math.random() * (window.innerWidth - 60) + 30;
+            this.y = -50;
+            this.size = type === 'enemy' ? 28 : 22;
+            this.speed = (0.15 + (score / 2500)) * (type === 'bonus' ? 1.2 : 1);
+        }
+        update(dt) {
+            this.y += this.speed * dt;
+            if (Math.hypot(this.x - player.x, this.y - player.y) < 38) {
+                if (this.type === 'enemy') { health -= 34; playTone('hit'); shake(); } 
+                else { score += 10; playTone('bonus'); }
+                this.y = 9999;
+                updateUI();
+            }
+        }
+        draw() {
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = this.type === 'enemy' ? "#ff0055" : "#00ff88";
+            ctx.fillStyle = ctx.shadowColor;
+            if (this.type === 'enemy') ctx.fillRect(this.x-12, this.y-12, 24, 24);
+            else { ctx.save(); ctx.translate(this.x, this.y); ctx.rotate(Date.now()*0.01); ctx.fillRect(-10, -10, 20, 20); ctx.restore(); }
+            ctx.shadowBlur = 0;
+        }
+    }
+
+    const player = { x: 0, y: 0, targetX: 0 };
+    function resize() {
+        canvas.width = window.innerWidth * dpr; canvas.height = window.innerHeight * dpr;
+        ctx.scale(dpr, dpr);
+        player.y = window.innerHeight * 0.85; player.targetX = player.x = window.innerWidth / 2;
+        stars = []; for(let i=0; i<200; i++) stars.push(new Star());
+    }
+    window.addEventListener('resize', resize);
+    window.addEventListener('deviceorientation', (e) => {
+        if (e.gamma !== null && gameActive) {
+            let tilt = Math.max(-45, Math.min(45, e.gamma * 1.3));
+            player.targetX = (window.innerWidth / 2) + (tilt * (window.innerWidth / 50));
+        }
+    });
+
+    function updateUI() {
+        scoreEl.innerText = score;
+        hpEl.innerText = Math.max(0, Math.ceil(health)) + "%";
+        if (health <= 0 && gameActive) {
+            gameActive = false;
+            document.getElementById('final-score').innerText = "Punteggio Finale: " + score;
+            goEl.style.display = 'block';
+        }
+    }
+
+    function startGame() { 
+        initAudio();
+        startOverlay.style.display = 'none'; 
+        gameActive = true; 
+        spawn(); 
+        startMusic();
+        requestAnimationFrame(animate); 
+    }
+
+    function spawn() { if (!gameActive) return; entities.push(new Entity(Math.random() > 0.88 ? 'bonus' : 'enemy')); setTimeout(spawn, Math.max(300, 1000 - score * 4)); }
+    function shake() { canvas.style.transform = `translate(${Math.random()*10-5}px, ${Math.random()*10-5}px)`; setTimeout(() => canvas.style.transform = '', 50); }
+
+    for(let i=0; i<400; i++) nebulaParticles.push(new NebulaParticle());
+    resize();
+
+    function animate(time) {
+        let dt = Math.min(32, time - lastTime); lastTime = time;
+        ctx.fillStyle = 'black'; ctx.fillRect(0,0,window.innerWidth, window.innerHeight);
+
+        stars.forEach(s => { s.update(time, dt); s.draw(); });
+
+        const breath = 1 + Math.sin(time * 0.002) * 0.1;
+        const vMin = Math.min(window.innerWidth, window.innerHeight);
+        const targets = { sec: { r: vMin * 0.4 }, min: { r: vMin * 0.3 }, hour: { r: vMin * 0.2 } };
+        nebulaParticles.forEach(p => { p.update(targets, breath, dt); p.draw(); });
+
+        if (gameActive) {
+            player.x += (player.targetX - player.x) * 0.15;
+            
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            
+            // Fiamma
+            const fH = 25 + Math.random() * 15;
+            const fW = 12 + Math.random() * 4;
+            const grad = ctx.createLinearGradient(0, 15, 0, 15 + fH);
+            grad.addColorStop(0, 'white'); grad.addColorStop(0.4, '#00f2ff'); grad.addColorStop(1, 'transparent');
+            ctx.fillStyle = grad;
+            ctx.beginPath(); ctx.moveTo(-fW/2, 15); ctx.lineTo(fW/2, 15); ctx.lineTo(0, 15 + fH); ctx.fill();
+
+            // Navicella
+            ctx.shadowBlur = 15; ctx.shadowColor = "#00f2ff"; ctx.strokeStyle = "white"; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(0,-20); ctx.lineTo(-15,15); ctx.lineTo(15,15); ctx.closePath(); ctx.stroke();
+            ctx.restore();
+
+            for(let i=entities.length-1; i >= 0; i--) {
+                entities[i].update(dt); entities[i].draw();
+                if(entities[i].y > window.innerHeight + 50) { 
+                    if(entities[i].type === 'enemy') { score++; updateUI(); } 
+                    entities.splice(i,1); 
+                }
+            }
+        }
+        requestAnimationFrame(animate);
+    }
+</script>
+</body>
+</html>
